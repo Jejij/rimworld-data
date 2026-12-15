@@ -2,6 +2,22 @@
 
 Données brutes des runs du projet **"Vibe joue à RimWorld"** : une IA (Vibe/Mistral) pilote une colonie RimWorld 1.7 via un pont MCP. Chaque partie est une **run** (identifiant `R01`, `R02`, `R03`…) menée avec des conditions de départ fixes, afin de mesurer l'effet des améliorations du "kit" de jeu (protocole, playbook, bible du jeu).
 
+## Tableau de bord (Streamlit + DuckDB)
+
+Le dépôt contient un tableau de bord prêt à l'emploi :
+
+```
+app.py                  # dashboard Streamlit
+requirements.txt        # streamlit, duckdb, pandas
+.streamlit/config.toml  # thème
+data/<run_id>/          # données JSONL
+```
+
+- **En local** : `pip install -r requirements.txt && streamlit run app.py`
+- **Déployé (Streamlit Community Cloud)** : new app → repo `Jejij/rimworld-data`, branche `main`, main file `app.py`. L'app se met à jour à chaque push (nouvelle run, nouveaux snapshots).
+
+Le tableau de bord affiche : indicateurs clés du dernier relevé (jour, colons, au sol, humeur, tampon nourriture), courbes humeur/nourriture et santé de la colonie, humeur par colon, tableaux des événements et des interventions, et les snapshots bruts. Le sélecteur latéral permet de changer de run.
+
 ## Structure
 
 ```
