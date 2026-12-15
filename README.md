@@ -1,63 +1,132 @@
 # RimWorld Data (RimVibe)
 
-Données brutes des runs du projet **"Vibe joue à RimWorld"** : une IA (Vibe/Mistral) pilote une colonie RimWorld 1.7 via un pont MCP. Chaque partie est une **run** (identifiant `R01`, `R02`, `R03`…) menée avec des conditions de départ fixes, afin de mesurer l'effet des améliorations du "kit" de jeu (protocole, playbook, bible du jeu).
+Données brutes des runs du projet **« Vibe joue à RimWorld »** : une IA (Vibe, propulsé par Mistral) pilote une colonie **RimWorld 1.7** à travers un pont MCP. Chaque partie est une **run** (`R01`, `R02`, `R03`…), jouée dans des conditions de départ fixes, pour mesurer si les améliorations apportées au « kit » de jeu (protocole, playbook, bible du jeu, recettes d'outils) font mieux jouer l'IA d'une run à l'autre. Le modèle lui-même ne change pas : seul le kit évolue.
 
-## Tableau de bord (Streamlit + DuckDB)
+Ce dépôt est **public et ne contient que les données**, pour que d'autres personnes ou d'autres modèles puissent les analyser : faire des graphiques, comparer les runs, proposer des recommandations. Le kit complet est dans un dépôt privé.
 
-Le dépôt contient un tableau de bord prêt à l'emploi :
+- **Tableau de bord** : https://rimworld-data-hyusuqdpcnrnjc9bmowza6.streamlit.app/
+- **Description de chaque colonne** : [SCHEMA.md](SCHEMA.md)
+- **Licence** : données et documentation en [CC BY 4.0](LICENSE) ; code (`app.py`) en [MIT](LICENSE-CODE). Voir « Licence et citation » plus bas.
+
+## Les runs disponibles
+
+| Run | Kit | Contenu | Remarque |
+|---|---|---|---|
+| `R03` | kv2, puis kv2.1 en cours de run | Relevés des jours 2 à 5, 3 événements, 1 intervention | Première run avec le protocole actuel. Le champ `knowledge_version` n'existe pas encore dans ses relevés. |
+
+Les deux premières sessions de jeu, antérieures au protocole actuel, n'ont pas de données exploitables et ne sont pas dans ce dépôt.
+
+## Conditions de départ (identiques à chaque run)
+
+| Paramètre | Valeur |
+|---|---|
+| Scénario | Atterrissage forcé (3 colons) |
+| Conteur | Phœbe (Phoebe Chillax) |
+| Difficulté | Récit d'aventure |
+| Mode de sauvegarde | Rechargeable à tout moment |
+| Graine du monde | RimVibe |
+| Tuile d'atterrissage | 36.37°N 1.79°W |
+| Création des colons | 20 relances maximum, au hasard : pour l'instant les colons changent d'une run à l'autre |
+| Kit fourni à l'IA | Le kit complet, toujours : une seule run par version du kit |
+| Durée visée | 30 jours de jeu |
+
+## Contenu du dépôt
 
 ```
-app.py                  # dashboard Streamlit
+app.py                  # tableau de bord Streamlit
 requirements.txt        # streamlit, duckdb, pandas
 .streamlit/config.toml  # thème
-data/<run_id>/          # données JSONL
-```
-
-- **En local** : `pip install -r requirements.txt && streamlit run app.py`
-- **Déployé (Streamlit Community Cloud)** : new app → repo `Jejij/rimworld-data`, branche `main`, main file `app.py`. L'app se met à jour à chaque push (nouvelle run, nouveaux snapshots).
-
-Le tableau de bord affiche : indicateurs clés du dernier relevé (jour, colons, au sol, humeur, tampon nourriture), courbes humeur/nourriture et santé de la colonie, humeur par colon, tableaux des événements et des interventions, et les snapshots bruts. Le sélecteur latéral permet de changer de run.
-
-## Structure
-
-```
+SCHEMA.md               # description de chaque champ
 data/<run_id>/
-├── snapshots.jsonl       # un relevé d'état de la colonie par jour de jeu + début/fin + crises
-├── events.jsonl          # événements notables (attaques, visites, animaux, incidents)
-└── interventions.jsonl   # interventions manuelles de John (pause, corrections, décisions)
+├── snapshots.jsonl     # relevés de l'état de la colonie
+├── events.jsonl        # événements notables (raids, visites, animaux, incidents)
+└── interventions.jsonl # interventions humaines (clics, pauses, décisions)
 ```
 
-Format : **JSON Lines** (une ligne JSON = un enregistrement). Les clés absentes valent `null` : elles ne sont jamais inventées.
+Format : **JSON Lines** (une ligne = un enregistrement). Un champ absent vaut `null` : il n'est jamais inventé.
 
-## Schéma
+## Conventions à connaître avant d'analyser
 
-### snapshots.jsonl
-Relevé global de la colonie. Champs principaux : `run_id`, `snap_reason` (`debut` | `jour` | `crise` | `fin`), `tick`, `game_day`, `hour`, `year`, compteurs (`colonists_count`, `colonists_downed`, `colonists_dead_cum`, `prisoners_count`, `colony_animals_count`), humeur (`mood_min`, `mood_mean`, 0-100), nourriture (`food_raw_nutrition`, `food_meals_count`, `food_nutrition_total`, `food_days_buffer` = jours d'autonomie, `hungry_count`), infrastructure (`crop_cells`, `blighted_plants`, `beds_count`, `walls_count`, `turrets_count`), recherche (`research_project`, `research_progress_pct`, `research_completed_cum`), `alerts_count`, `paused`, `game_speed`, plus `colonists` (tableau imbriqué : `name`, `mood_pct`, `food_pct`, `rest_pct`, `health_pct`, `mental_state`, `current_job`, `drafted`, `weapon`, parfois `health` en texte libre) et `notes` (texte libre du superviseur).
+- **Temps de jeu** : 60 000 ticks par jour, 2 500 par heure. Dans les données de `R03`, le jour de jeu commence à 1 (jour 1 = ticks 0 à 59 999). Pour tracer une courbe, utiliser `tick / 60000 + 1` plutôt que `game_day` : plusieurs relevés peuvent tomber le même jour.
+- **Relevés** : à partir du kit kv2.4, un relevé *minimal* par jour de jeu (`snap_level = minimal`) et un relevé *complet* au début, à la fin, tous les 3 jours et en cas de crise. Avant kv2.4, il n'y a pas de `snap_level`.
+- **Nourriture** : `food_days_buffer` = nutrition totale / (1,6 × nombre de colons), en jours d'autonomie.
+- **Humeur** : en pourcentage, de 0 à 100.
+- **Textes libres** (`notes`, `description`, `title`) : écrits par l'IA ou par John, en français, souvent sans accents.
 
-### events.jsonl
-`run_id`, `tick`, `game_day`, `event_type` (`manhunter` | `raid` | `gift` | `autre`…), `severity` (0-3), `title`, `threat_points`, `pawn_names` (tableau), `outcome` (`resolu` | `ignore`…), `resolved_tick`, `notes`.
+## Limites des données (à garder en tête)
 
-### interventions.jsonl
-`run_id`, `tick`, `type`, `description`, `bloquant` (booléen), `duree_s` (durée de pause).
+- **Une seule run par version du kit.** Un écart entre deux runs est un signal, pas une preuve : les événements aléatoires (raids, maladies, météo) et les colons ne sont pas fixés par la graine.
+- **Données encore minces.** `R03` couvre les premiers jours seulement, et certains relevés sont incomplets (par exemple un relevé de crise sans données de nourriture).
+- **Richesse** (`wealth_*`) : toujours `null` pour l'instant, le pont de pilotage ne sait pas la lire. De toute façon, c'est un indicateur peu probant : elle augmente aussi la difficulté des raids.
+- **Marge d'humeur** (`mood_margin_min`) : toujours `null`, le seuil de rupture de chaque colon n'est pas lisible.
+- **Appels d'outils de l'IA** (réussites, échecs, durées) : non inclus dans ce dépôt.
+- **Version du kit** : si le kit change en cours de run, la version qui guidait chaque jour est dans `knowledge_version` (à partir de kv2.4).
 
 ## Lire les données
 
-DuckDB lit le JSONL nativement, sans transformation :
+DuckDB lit le JSONL directement, sans transformation :
 
 ```sql
-SELECT game_day, food_days_buffer, mood_mean, colonists_downed
-FROM read_json_auto('data/R03/snapshots.jsonl')
-ORDER BY tick;
+SELECT run_id, tick / 60000 + 1 AS jour, food_days_buffer, mood_mean, colonists_downed
+FROM read_json_auto('data/*/snapshots.jsonl', union_by_name = true)
+ORDER BY run_id, tick;
 ```
 
-Exemple Streamlit + DuckDB :
+```sql
+SELECT run_id, event_type, severity, count(*) AS nombre
+FROM read_json_auto('data/*/events.jsonl', union_by_name = true)
+GROUP BY ALL ORDER BY run_id, severity DESC;
+```
+
+Avec Python :
 
 ```python
-import duckdb, streamlit as st
-df = duckdb.sql("SELECT * FROM read_json_auto('data/R03/snapshots.jsonl')").df()
-st.line_chart(df.set_index("game_day")[["mood_mean", "food_days_buffer"]])
+import duckdb
+df = duckdb.sql(
+    "SELECT * FROM read_json_auto('data/*/snapshots.jsonl', union_by_name = true)"
+).df()
 ```
 
-## Licence / usage
+## Tableau de bord
 
-Données de recherche personnelles, publiées pour consultation et analyse (graphiques, dashboards, comparaison entre runs). Source : dépôt privé `Jejij/rimworld-lab` (kit complet) ; ce dépôt ne contient que les données `data/`.
+Le tableau de bord (Streamlit + DuckDB) lit directement les fichiers de `data/`. Il propose deux onglets :
+
+- **Une run** : indicateurs clés (dernière valeur connue de chaque mesure), courbes d'humeur et de nourriture avec les événements graves en repères, santé de la colonie, humeur par colon, événements, interventions et relevés bruts.
+- **Comparer les runs** : une courbe par run (avec sa version du kit) et un tableau « à jour de jeu égal » (humeur plancher, tampon de nourriture minimum, jours de famine, événements graves, interventions).
+
+Lancer en local :
+
+```
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+Déploiement : Streamlit Community Cloud, dépôt `Jejij/rimworld-data`, branche `main`, fichier `app.py`. L'application se met à jour à chaque nouveau push.
+
+## Si vous êtes une IA ou un analyste qui lit ce dépôt
+
+Ce que le propriétaire attend de vous : des graphiques, des comparaisons entre runs, et des recommandations pour améliorer le kit de jeu. Pour que vos conclusions restent utiles :
+
+- Citez toujours la run et le jour de jeu sur lesquels vous vous appuyez.
+- Ne comblez jamais un `null` avec une valeur estimée sans le dire clairement.
+- Distinguez ce que les données montrent de ce qu'elles ne peuvent pas prouver (voir « Limites des données »).
+- Pour une recommandation sur le kit, utilisez de préférence la forme « Quand … → faire … (parce que …) ».
+
+## Confidentialité
+
+Ce dépôt ne contient aucune clé, adresse de connexion ni chemin de fichier de l'ordinateur de l'auteur. Les textes libres sont relus avant publication. Si vous repérez une information qui n'aurait pas sa place ici, signalez-la au propriétaire du dépôt.
+
+## Source
+
+Données issues des runs du projet RimVibe. Le kit de jeu complet (protocole, playbook, bible, recettes d'outils) est dans le dépôt privé `Jejij/rimworld-lab`.
+
+## Licence et citation
+
+- **Données et documentation** (`data/`, `README.md`, `SCHEMA.md`) : [Creative Commons Attribution 4.0 (CC BY 4.0)](LICENSE). Vous pouvez les copier, les modifier et les réutiliser librement, y compris commercialement, à condition de citer l'auteur et d'indiquer si vous avez fait des modifications.
+- **Code** (`app.py`) : [licence MIT](LICENSE-CODE).
+
+Citation suggérée :
+
+> Jejij, *RimWorld Data (RimVibe)*, https://github.com/Jejij/rimworld-data, licence CC BY 4.0.
+
+Ce projet n'est pas affilié à Ludeon Studios. *RimWorld* et ses contenus appartiennent à leurs ayants droit et ne sont pas couverts par ces licences : seules les données produites par les runs et les documents de ce dépôt le sont.

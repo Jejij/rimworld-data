@@ -5,18 +5,24 @@ fichiers JSONL du dépôt (data/<run_id>/{snapshots,events,interventions}.jsonl)
 sans conversion ni base de données à maintenir.
 
 Lancement local :
+    pip install -r requirements.txt
     streamlit run app.py
 Déploiement Streamlit Community Cloud :
-    repo = Jejij/rimworld-data, main file = app.py, python 3.11+
+    repo = Jejij/rimworld-data, main file = app.py
 """
+
+from __future__ import annotations
 
 from pathlib import Path
 
+import altair as alt
 import duckdb
+import numpy as np
 import pandas as pd
 import streamlit as st
 
 DATA_DIR = Path(__file__).parent / "data"
+TICKS_PER_DAY = 60_000  # 1 jour de jeu = 60 000 ticks
 
 st.set_page_config(page_title="RimVibe - Tableau de bord", page_icon="🎮", layout="wide")
 
@@ -27,184 +33,314 @@ SUBTITLE = (
     "de départ fixes. Source : dépôt GitHub Jejij/rimworld-data."
 )
 
+# Colonnes numériques attendues dans les relevés. Si une colonne manque ou est
+# entièrement vide (ce qui arrive : les clés absentes valent null), on la crée
+# à NaN pour que l'affichage ne plante jamais.
+SNAP_NUM = [
+    "tick", "game_day", "colonists_count", "colonists_downed", "colonists_dead_cum",
+    "mood_min", "mood_mean", "mood_margin_min", "food_nutrition_total",
+    "food_days_buffer", "hungry_count", "idle_count", "wealth_total", "alerts_count",
+]
+COMPARE_METRICS = {
+    "Humeur minimale (%)": "mood_min",
+    "Humeur moyenne (%)": "mood_mean",
+    "Tampon nourriture (jours)": "food_days_buffer",
+    "Colons vivants": "colonists_count",
+    "Morts cumulés": "colonists_dead_cum",
+    "Colons au sol": "colonists_downed",
+    "Affamés": "hungry_count",
+    "Richesse totale": "wealth_total",
+}
+
+
+# --------------------------------------------------------------------------
+# Chargement
+# --------------------------------------------------------------------------
+def _read_jsonl(kind: str) -> pd.DataFrame:
+    """Lit data/*/<kind>.jsonl ; renvoie un tableau vide s'il n'y a aucun fichier."""
+    if not any(DATA_DIR.glob(f"*/{kind}.jsonl")):
+        return pd.DataFrame()
+    pattern = f"{DATA_DIR.as_posix()}/*/{kind}.jsonl"
+    return duckdb.execute(
+        "SELECT * FROM read_json_auto(?, union_by_name = true)", [pattern]
+    ).df()
+
 
 @st.cache_data(ttl=300)
 def load_snapshots() -> pd.DataFrame:
-    """Tous les snapshots de toutes les runs (data/*/snapshots.jsonl)."""
-    return duckdb.sql(
-        f"""
-        SELECT * FROM read_json_auto('{DATA_DIR.as_posix()}/*/snapshots.jsonl',
-                                    union_by_name = true)
-        ORDER BY run_id, tick
-        """
-    ).df()
+    df = _read_jsonl("snapshots")
+    if df.empty:
+        return df
+    for c in SNAP_NUM:
+        df[c] = pd.to_numeric(df[c], errors="coerce") if c in df.columns else np.nan
+    for c, default in (("knowledge_version", "inconnue"), ("snap_reason", ""), ("notes", "")):
+        df[c] = df[c].fillna(default) if c in df.columns else default
+    # RimWorld affiche le jour à partir de 1 : jour 1 = ticks 0 à 59 999.
+    df["jour"] = df["tick"] / TICKS_PER_DAY + 1
+    return df.sort_values(["run_id", "tick"]).reset_index(drop=True)
 
 
 @st.cache_data(ttl=300)
 def load_events() -> pd.DataFrame:
-    """Tous les événements (attaques, visites, incidents...)."""
-    return duckdb.sql(
-        f"""
-        SELECT * FROM read_json_auto('{DATA_DIR.as_posix()}/*/events.jsonl',
-                                    union_by_name = true)
-        ORDER BY run_id, tick
-        """
-    ).df()
+    df = _read_jsonl("events")
+    if df.empty:
+        return df
+    df["tick"] = pd.to_numeric(df["tick"], errors="coerce")
+    df["severity"] = pd.to_numeric(df.get("severity"), errors="coerce")
+    df["jour"] = df["tick"] / TICKS_PER_DAY + 1
+    return df.sort_values(["run_id", "tick"]).reset_index(drop=True)
 
 
 @st.cache_data(ttl=300)
 def load_interventions() -> pd.DataFrame:
-    """Interventions manuelles de John (pauses, corrections)."""
-    return duckdb.sql(
-        f"""
-        SELECT * FROM read_json_auto('{DATA_DIR.as_posix()}/*/interventions.jsonl',
-                                    union_by_name = true)
-        ORDER BY run_id, tick
-        """
-    ).df()
+    df = _read_jsonl("interventions")
+    if df.empty:
+        return df
+    df["tick"] = pd.to_numeric(df["tick"], errors="coerce")
+    df["duree_s"] = pd.to_numeric(df.get("duree_s"), errors="coerce")
+    df["jour"] = df["tick"] / TICKS_PER_DAY + 1
+    return df.sort_values(["run_id", "tick"]).reset_index(drop=True)
 
 
+# --------------------------------------------------------------------------
+# Petits utilitaires d'affichage
+# --------------------------------------------------------------------------
+def last_valid(df: pd.DataFrame, col: str):
+    """Dernière valeur non vide d'une colonne (un relevé de crise peut être incomplet)."""
+    if col not in df.columns:
+        return np.nan
+    s = df[col].dropna()
+    return s.iloc[-1] if not s.empty else np.nan
+
+
+def fmt(value, template: str = "{:.0f}", empty: str = "n/a") -> str:
+    return empty if value is None or pd.isna(value) else template.format(value)
+
+
+def line_chart(df, ys: dict[str, str], ytitle: str, events: pd.DataFrame | None = None,
+               height: int = 280, y_domain: tuple[float, float] | None = None,
+               y_int: bool = False) -> None:
+    """Courbe(s) en fonction du jour de jeu, avec les événements graves en repères verticaux."""
+    cols = [c for c in ys if c in df.columns]
+    data = df[["jour", *cols]].melt("jour", var_name="col", value_name="valeur").dropna()
+    if data.empty:
+        st.caption("Pas de données pour ce graphique.")
+        return
+    data["série"] = data["col"].map(ys)
+    y_enc = alt.Y("valeur:Q", title=ytitle,
+                  scale=alt.Scale(domain=list(y_domain)) if y_domain else alt.Undefined,
+                  axis=alt.Axis(tickMinStep=1) if y_int else alt.Axis())
+    chart = (
+        alt.Chart(data)
+        .mark_line(point=True)
+        .encode(
+            x=alt.X("jour:Q", title="Jour de jeu", axis=alt.Axis(tickMinStep=1)),
+            y=y_enc,
+            color=alt.Color("série:N", legend=alt.Legend(orient="bottom", title=None)),
+            tooltip=[alt.Tooltip("jour:Q", format=".1f"), "série:N", alt.Tooltip("valeur:Q", format=".1f")],
+        )
+    )
+    if events is not None and not events.empty:
+        grave = events[events["severity"] >= 2]
+        if not grave.empty:
+            rules = (
+                alt.Chart(grave)
+                .mark_rule(strokeDash=[4, 4], color="#e07a5f")
+                .encode(x="jour:Q", tooltip=[alt.Tooltip("jour:Q", format=".1f"), "event_type:N", "title:N"])
+            )
+            chart = chart + rules
+    st.altair_chart(chart.properties(height=height), width="stretch")
+
+
+def colonists_long(s: pd.DataFrame) -> pd.DataFrame:
+    """Un enregistrement par colon et par relevé (le tableau imbriqué `colonists` mis à plat)."""
+    rows = []
+    for _, r in s.iterrows():
+        lst = r.get("colonists")
+        if not isinstance(lst, (list, np.ndarray)):
+            continue
+        for c in lst:
+            if isinstance(c, dict):
+                rows.append({
+                    "jour": r["jour"], "colon": c.get("name"),
+                    "humeur %": c.get("mood_pct"), "santé %": c.get("health_pct"),
+                    "état (texte)": c.get("health"), "tâche": c.get("current_job"),
+                    "arme": c.get("weapon"),
+                })
+    out = pd.DataFrame(rows)
+    for c in ("humeur %", "santé %"):
+        if c in out.columns:
+            out[c] = pd.to_numeric(out[c], errors="coerce")
+    return out
+
+
+# --------------------------------------------------------------------------
+# Vue d'une run
+# --------------------------------------------------------------------------
+def view_run(run: str, snaps: pd.DataFrame, events: pd.DataFrame, interv: pd.DataFrame) -> None:
+    s = snaps[snaps["run_id"] == run]
+    e = events[events["run_id"] == run] if not events.empty else events
+    i = interv[interv["run_id"] == run] if not interv.empty else interv
+    kv = ", ".join(sorted(s["knowledge_version"].unique()))
+    st.header(f"Run {run}", divider="grey")
+    st.caption(f"Version(s) du kit : {kv}  ·  {len(s)} relevés  ·  jusqu'au jour "
+               f"{fmt(s['jour'].max(), '{:.0f}')}")
+
+    # --- Indicateurs clés : dernière valeur connue de chaque mesure ---------
+    dead = last_valid(s, "colonists_dead_cum")
+    k1, k2, k3, k4, k5 = st.columns(5)
+    k1.metric("Jour de jeu", f"J{fmt(np.floor(s['jour'].iloc[-1]), '{:.0f}')}")
+    k2.metric("Colons", fmt(last_valid(s, "colonists_count")),
+              f"{int(dead)} mort(s) cumulés" if pd.notna(dead) and dead else "0 mort",
+              delta_color="off", delta_arrow="off")
+    down = last_valid(s, "colonists_downed")
+    k3.metric("Au sol", fmt(down), "🚨" if pd.notna(down) and down else "",
+              delta_color="off", delta_arrow="off")
+    k4.metric("Humeur moyenne", fmt(last_valid(s, "mood_mean"), "{:.0f} %"),
+              f"min {fmt(last_valid(s, 'mood_min'), '{:.0f}')} %",
+              delta_color="off", delta_arrow="off")
+    k5.metric("Tampon nourriture", fmt(last_valid(s, "food_days_buffer"), "{:.1f} j"))
+    st.caption("Chaque indicateur affiche sa dernière valeur connue : un relevé de crise "
+               "incomplet ne masque plus les valeurs des relevés précédents.")
+
+    # --- Courbes : une échelle par graphique ------------------------------------
+    c1, c2 = st.columns(2)
+    with c1:
+        st.subheader("Humeur")
+        line_chart(s, {"mood_mean": "Humeur moyenne", "mood_min": "Humeur minimale"},
+                   "Humeur (%)", e, y_domain=(0, 100))
+    with c2:
+        st.subheader("Nourriture")
+        line_chart(s, {"food_days_buffer": "Tampon (jours)"}, "Jours", e)
+    c3, c4 = st.columns(2)
+    with c3:
+        st.subheader("Santé de la colonie")
+        line_chart(s, {"colonists_downed": "Au sol", "hungry_count": "Affamés",
+                       "idle_count": "Inactifs"}, "Colons", e, y_int=True)
+    with c4:
+        st.subheader("Richesse")
+        if s["wealth_total"].notna().any():
+            line_chart(s, {"wealth_total": "Richesse totale"}, "Richesse", e)
+        else:
+            st.caption("Richesse non relevée pour cette run (le pont ne la lit pas encore).")
+    st.caption("Traits verticaux pointillés : événements de gravité 2 ou 3.")
+
+    # --- Humeur individuelle -------------------------------------------------
+    cl = colonists_long(s)
+    if not cl.empty and cl["humeur %"].notna().any():
+        st.subheader("Humeur par colon")
+        piv = cl.dropna(subset=["humeur %"]).pivot_table(
+            index="jour", columns="colon", values="humeur %", aggfunc="last").reset_index()
+        line_chart(piv, {c: c for c in piv.columns if c != "jour"}, "Humeur (%)",
+                   e, y_domain=(0, 100))
+        with st.expander("Détail par colon et par relevé"):
+            st.dataframe(cl.round({"jour": 1}), width="stretch", hide_index=True)
+
+    # --- Événements et interventions ----------------------------------------------
+    st.subheader("Événements de la run")
+    if e.empty:
+        st.caption("Aucun événement relevé.")
+    else:
+        cols = [c for c in ["jour", "event_type", "severity", "title", "outcome", "pawn_names", "notes"]
+                if c in e.columns]
+        st.dataframe(e[cols].round({"jour": 1}), width="stretch", hide_index=True)
+
+    st.subheader("Interventions manuelles (John)")
+    if i.empty:
+        st.caption("Aucune intervention relevée.")
+    else:
+        cols = [c for c in ["jour", "type", "bloquant", "duree_s", "description"] if c in i.columns]
+        st.dataframe(i[cols].round({"jour": 1}), width="stretch", hide_index=True)
+
+    with st.expander("📦 Tous les relevés (brut)"):
+        st.dataframe(s.drop(columns=["colonists"], errors="ignore"), width="stretch", hide_index=True)
+
+
+# --------------------------------------------------------------------------
+# Comparaison entre runs
+# --------------------------------------------------------------------------
+def view_compare(snaps: pd.DataFrame, events: pd.DataFrame, interv: pd.DataFrame) -> None:
+    runs = sorted(snaps["run_id"].unique())
+    st.header("Comparer les runs", divider="grey")
+    if len(runs) < 2:
+        st.info("Une seule run pour l'instant : la comparaison apparaîtra dès la deuxième.")
+        return
+    kv = snaps.groupby("run_id")["knowledge_version"].agg(lambda v: "/".join(sorted(set(v))))
+    snaps = snaps.assign(run=snaps["run_id"].map(lambda r: f"{r} ({kv[r]})"))
+
+    metric_label = st.selectbox("Indicateur", list(COMPARE_METRICS))
+    col = COMPARE_METRICS[metric_label]
+    data = snaps[["jour", "run", col]].dropna()
+    if data.empty:
+        st.caption("Cet indicateur n'est relevé dans aucune run.")
+    else:
+        chart = (
+            alt.Chart(data).mark_line(point=True)
+            .encode(x=alt.X("jour:Q", title="Jour de jeu", axis=alt.Axis(tickMinStep=1)), y=alt.Y(f"{col}:Q", title=metric_label),
+                    color=alt.Color("run:N", legend=alt.Legend(orient="bottom", title=None)),
+                    tooltip=["run:N", alt.Tooltip("jour:Q", format=".1f"), alt.Tooltip(f"{col}:Q", format=".1f")])
+            .properties(height=320)
+        )
+        st.altair_chart(chart, width="stretch")
+
+    st.subheader("À jour de jeu égal")
+    max_day = int(snaps.groupby("run_id")["jour"].max().min())
+    day = st.slider("Comparer toutes les runs jusqu'au jour", 1, max(max_day, 2), max(max_day, 2))
+    st.caption("Toutes les runs sont coupées au même jour de jeu : on compare ce qui s'est passé "
+               "pendant le même temps, pas les parties entières.")
+    rows = []
+    for r in runs:
+        s = snaps[(snaps["run_id"] == r) & (snaps["jour"] < day + 1)]
+        ev = events[(events["run_id"] == r) & (events["jour"] < day + 1)] if not events.empty else events
+        iv = interv[(interv["run_id"] == r) & (interv["jour"] < day + 1)] if not interv.empty else interv
+        rows.append({
+            "run": r, "kit": kv[r],
+            "relevés": len(s),
+            "colons": last_valid(s, "colonists_count"),
+            "morts cumulés": last_valid(s, "colonists_dead_cum"),
+            "humeur min (plancher)": s["mood_min"].min(),
+            "tampon nourriture min (j)": s["food_days_buffer"].min(),
+            "jours avec affamés": s.loc[s["hungry_count"] > 0, "jour"].astype(int).nunique(),
+            "événements graves (≥2)": int((ev["severity"] >= 2).sum()) if not ev.empty else 0,
+            "interventions": len(iv),
+            "temps d'intervention (s)": iv["duree_s"].sum() if not iv.empty else 0,
+        })
+    st.dataframe(pd.DataFrame(rows).round(1), width="stretch", hide_index=True)
+    st.caption("Avec une seule run par version du kit, un écart est un signal, pas une preuve : "
+               "les événements aléatoires (raids, maladies) ne sont pas fixés par la graine.")
+
+
+# --------------------------------------------------------------------------
 def main() -> None:
     st.title(TITLE)
     st.caption(SUBTITLE)
 
-    if not DATA_DIR.exists() or not any(DATA_DIR.glob("*/snapshots.jsonl")):
-        st.error(
-            "Aucune donnée trouvée : le dossier `data/<run_id>/` est absent du "
-            "dépôt. Clonez le dépôt complet ou ajoutez les fichiers JSONL."
-        )
-        return
-
     snaps = load_snapshots()
-    events = load_events()
-    interv = load_interventions()
+    if snaps.empty:
+        st.error("Aucune donnée trouvée : le dossier `data/<run_id>/` est absent du dépôt "
+                 "ou ne contient pas de `snapshots.jsonl`.")
+        return
+    events, interv = load_events(), load_interventions()
 
-    # --- Sélecteur de run ---------------------------------------------
     runs = sorted(snaps["run_id"].unique())
-    run = st.sidebar.selectbox("Run", runs)
-    s = snaps[snaps["run_id"] == run].sort_values("tick")
-    e = events[events["run_id"] == run].sort_values("tick") if not events.empty else events
-    i = interv[interv["run_id"] == run] if not interv.empty else interv
-
+    run = st.sidebar.selectbox("Run", runs, index=len(runs) - 1)
     st.sidebar.divider()
     st.sidebar.markdown("**Légende**")
     st.sidebar.markdown(
         "- `snap_reason` : `debut`, `jour`, `crise`, `fin`\n"
         "- `severity` (événements) : 0 anecdotique → 3 critique\n"
+        "- Jour de jeu : jour 1 = ticks 0 à 59 999\n"
         "- Champs absents = `null` (jamais inventés)"
     )
 
-    if s.empty:
-        st.warning(f"Pas de snapshots pour {run}.")
-        return
-
-    last = s.iloc[-1]
-    st.header(f"Run {run}", divider="grey")
-
-    # --- Indicateurs clés (dernier relevé) -----------------------------
-    k1, k2, k3, k4, k5 = st.columns(5)
-    k1.metric("Jour de jeu", f"J{int(last['game_day'])}")
-    k2.metric(
-        "Colons",
-        f"{int(last['colonists_count'])}",
-        f"{int(last['colonists_dead_cum'])} morts (cumul)" if last["colonists_dead_cum"] else "0 mort",
-    )
-    k3.metric(
-        "Au sol",
-        f"{int(last['colonists_downed'])}",
-        "🚨" if last["colonists_downed"] else "",
-    )
-    k4.metric(
-        "Humeur moyenne",
-        f"{last['mood_mean']:.0f} %" if pd.notna(last["mood_mean"]) else "n/a",
-        f"min {last['mood_min']:.0f} %" if pd.notna(last["mood_min"]) else "",
-    )
-    k5.metric(
-        "Tampon nourriture",
-        f"{last['food_days_buffer']:.1f} j" if pd.notna(last["food_days_buffer"]) else "n/a",
-    )
-
-    # --- Courbes temporelles --------------------------------------------
-    c1, c2 = st.columns(2)
-
-    with c1:
-        st.subheader("Humeur et nourriture")
-        st.line_chart(
-            s.set_index("game_day")[["mood_mean", "mood_min", "food_days_buffer"]],
-            height=280,
-        )
-        st.caption(
-            "Humeur moyenne et minimale (0-100 %), tampon nourriture (jours "
-            "d'autonomie) en fonction du jour de jeu."
-        )
-
-    with c2:
-        st.subheader("Santé de la colonie")
-        st.line_chart(
-            s.set_index("game_day")[["colonists_downed", "hungry_count", "idle_count"]],
-            height=280,
-        )
-        st.caption("Colons au sol, affamés, inactifs.")
-
-    # --- Humeur individuelle --------------------------------------------
-    colonists = (
-        duckdb.sql(
-            f"""
-            SELECT UNNEST(colonists) AS c FROM read_json_auto(
-                '{DATA_DIR.as_posix()}/{run}/snapshots.jsonl', union_by_name = true)
-            """
-        ).df()
-    )
-    if not colonists.empty and "name" in colonists.columns:
-        st.subheader("Humeur par colon")
-        rows = []
-        for idx, rec in colonists.iterrows():
-            c = rec["c"]
-            if isinstance(c, dict) and c.get("mood_pct") is not None:
-                rows.append(
-                    {
-                        "snapshot #": idx + 1,
-                        "colon": c.get("name"),
-                        "humeur %": c["mood_pct"],
-                        "santé %": c.get("health_pct"),
-                        "état": c.get("health") if c.get("health_pct") is None else "",
-                        "tâche": c.get("current_job"),
-                        "arme": c.get("weapon"),
-                    }
-                )
-        if rows:
-            st.dataframe(pd.DataFrame(rows).set_index("snapshot #"), use_container_width=True)
-
-    # --- Événements ------------------------------------------------------
-    st.subheader("Événements de la run")
-    if e.empty:
-        st.caption("Aucun événement relevé.")
-    else:
-        cols = [
-            c for c in ["game_day", "tick", "event_type", "severity", "title",
-                        "outcome", "pawn_names", "notes"]
-            if c in e.columns
-        ]
-        st.dataframe(e[cols].set_index("tick"), use_container_width=True, height=240)
-
-    # --- Interventions ----------------------------------------------------
-    st.subheader("Interventions manuelles (John)")
-    if i.empty:
-        st.caption("Aucune intervention relevée.")
-    else:
-        cols = [c for c in ["game_day", "tick", "type", "bloquant", "duree_s", "description"]
-                if c in i.columns]
-        st.dataframe(i[cols].set_index("tick"), use_container_width=True)
-
-    # --- Historique complet ------------------------------------------------
-    with st.expander("📦 Tous les snapshots (brut)"):
-        st.dataframe(s.T, use_container_width=True)
+    tab_run, tab_cmp = st.tabs(["Une run", "Comparer les runs"])
+    with tab_run:
+        view_run(run, snaps, events, interv)
+    with tab_cmp:
+        view_compare(snaps, events, interv)
 
     st.divider()
-    st.caption(
-        "Format des données : JSON Lines, schéma décrit dans le README du dépôt "
-        "(snapshot par jour de jeu + début/fin/crises, événements, interventions)."
-    )
+    st.caption("Format des données : JSON Lines, schéma décrit dans le README du dépôt.")
 
 
 if __name__ == "__main__":
