@@ -1,6 +1,6 @@
 # Schéma des données
 
-Description de chaque champ des trois fichiers d'une run : `data/<run_id>/snapshots.jsonl`, `events.jsonl` et `interventions.jsonl`. Format **JSON Lines** : une ligne = un enregistrement. Ce document a été écrit à partir des données réelles de la run `R03` et du protocole du kit (version kv2.4).
+Description de chaque champ des fichiers d'une run : `data/<run_id>/snapshots.jsonl`, `events.jsonl`, `interventions.jsonl` et, à partir du kit kv2.6, `tool_calls.jsonl`. Format **JSON Lines** : une ligne = un enregistrement. Ce document a été écrit à partir des données réelles de la run `R03` et du protocole du kit (version kv2.4).
 
 ## Lire ce document
 
@@ -144,13 +144,13 @@ Un enregistrement par événement (lettre du jeu ou fait marquant).
 | `resolved_tick` | entier | Moment de la résolution. Égal à `tick` si l'événement est instantané. | Renseigné |
 | `notes` | texte | Description libre. | Renseigné |
 
-Valeurs de `event_type` prévues : `raid`, `manhunter` (animal enragé), `infestation`, `blight` (mildiou), `kidnapping` (enlèvement), `mental_break` (crise mentale), `death`, `downed` (colon à terre), `disease`, `weather`, `quest`, `trade`, `gift`, `autre`. Dans `R03` : `manhunter`, `gift`, `autre`.
+Valeurs de `event_type` prévues : `raid`, `manhunter` (animal enragé), `infestation`, `blight` (mildiou), `kidnapping` (enlèvement), `mental_break` (crise mentale), `death`, `downed` (colon à terre), `disease`, `weather`, `quest`, `trade`, `gift`, `autre`, `incident_pont` (blocage ou erreur au niveau du pont de pilotage, noté ici et non dans les interventions). Autres valeurs vues dans `R03` : `season`, `animal`, `trap`.
 
 Valeurs de `outcome` : `resolu`, `pertes`, `en_cours`, `ignore`.
 
 ## `interventions.jsonl` : interventions humaines
 
-Un enregistrement chaque fois que l'auteur intervient dans la partie. Elles servent à mesurer l'autonomie de l'IA.
+Un enregistrement chaque fois que l'auteur intervient dans la partie. Elles servent à mesurer l'autonomie de l'IA : n'y noter que ce que fait un humain. Une erreur d'outil que l'IA résout seule va dans `events.jsonl`.
 
 | Champ | Type | Description | Statut |
 |---|---|---|---|
@@ -163,7 +163,42 @@ Un enregistrement chaque fois que l'auteur intervient dans la partie. Elles serv
 
 Valeurs de `type` : `clic_ui` (clic sur un panneau), `config_scenario`, `reconnexion_pont`, `indice`, `decision`, `redemarrage`, `rechargement` (chargement d'une sauvegarde), `lecture_ecran` (valeur lue à l'écran par l'auteur). Dans `R03` : `decision`.
 
+## `tool_calls.jsonl` : appels d'outils (à partir de kv2.6)
+
+Journal des opérations exécutées par le pont de pilotage : une ligne par appel d'outil. Il est exporté automatiquement à chaque relevé à partir du journal interne du mod, sans que l'IA ait à noter ses appels. **Ce fichier n'existe pas encore pour `R03`** : tout le champ est donc « kv2.6+ ». Les anciennes lignes écrites à la main avec un autre schéma restent dans le dépôt privé et ne sont pas publiées.
+
+| Champ | Type | Description | Statut |
+|---|---|---|---|
+| `session` | texte | Session de jeu (`R03-S1`, `R03-S2`…) : un nouveau numéro à chaque lancement du jeu, car le journal du mod repart à zéro. | kv2.6+ |
+| `OperationId` | texte | Identifiant de l'opération. L'unicité se vérifie avec `session` : le couple (`session`, `OperationId`) est la clé. | kv2.6+ |
+| `CapabilityId` | texte | Outil appelé, par exemple `rimbridge.core/lifecycle/play-for`. La partie avant le dernier `/` regroupe les outils par famille. | kv2.6+ |
+| `Status` | entier | 1 = en cours, 2 = terminée. | kv2.6+ |
+| `Success` | booléen | Réussite technique de l'opération (voir « Pièges »). | kv2.6+ |
+| `StartedAtUtc` | texte | Début de l'opération, ISO 8601 en UTC. | kv2.6+ |
+| `DurationMs` | entier | Durée en millisecondes (`null` si l'opération est encore en cours). | kv2.6+ |
+| `args_hash` | texte | Empreinte courte (8 caractères hexadécimaux) des arguments de l'appel. Les arguments eux-mêmes ne sont jamais publiés. Deux appels aux arguments identiques ont la même empreinte. | kv2.6+ |
+| `warnings_count` | entier | Nombre d'avertissements renvoyés par l'opération (leur texte n'est pas publié). | kv2.6+ |
+| `export_tick` | entier | Tick de jeu au moment de l'export. | kv2.6+ |
+| `game_day` | entier | `export_tick // 60000 + 1` : le jour du relevé auquel l'appel est rattaché, donc l'activité depuis le relevé précédent. | kv2.6+ |
+| `seq` | entier | Numéro d'ordre cumulatif des lignes du fichier. | kv2.6+ |
+| `buffer_full` | booléen | Vrai si le journal du mod était plein (1 000 opérations) à l'export : des appels plus anciens ont pu être perdus. | kv2.6+ |
+
+Le champ `run_id` n'est pas dans les lignes : il est donné par le dossier `data/<run_id>/` et par le préfixe de `session`.
+
+Contenu du fichier :
+- Seules les opérations **terminées** (`Status` 2) sont exportées, plus celles qui sont **en cours depuis plus de 120 secondes** (appel probablement bloqué). Une opération en cours qui se termine ensuite est exportée de nouveau : **la dernière ligne par (`session`, `OperationId`) fait foi**.
+- Les appels de listage du journal lui-même sont exclus.
+
+Pièges :
+- **`Success` est un minimum.** Un échec fonctionnel (par exemple une capacité indisponible) revient comme opération terminée avec `Success = true` : l'erreur est dans un contenu qui n'est pas exporté. Un taux d'échec calculé sur ce champ est donc un **plancher**.
+- **Les blocages au niveau de la passerelle** (appel perdu entre l'IA et le jeu) n'atteignent jamais le mod et n'apparaissent pas ici. Ils sont notés dans `events.jsonl` avec `event_type = incident_pont`.
+- **Un seul rattachement au temps de jeu** : le jour du relevé, pas le tick de chaque appel. Pour l'ordre fin, utiliser `StartedAtUtc`.
+- **Le journal du mod garde 1 000 opérations en mémoire.** Si `buffer_full` est vrai, le fichier peut avoir des trous.
+
+Exemples de lectures utiles : taux d'opérations avec `Success = false` par outil et par `game_day` ; appels de `DurationMs` très élevée ou encore en cours (`Status` 1) ; appels répétés avec le même `args_hash` peu après un échec (retentatives) ; nombre d'appels par jour de jeu.
+
 ## Ce qui n'est pas dans ce dépôt
 
-- Les **appels d'outils de l'IA** (réussites, échecs, durées, retentatives) : ils sont enregistrés côté pont, hors de ce dépôt.
+- Les **appels d'outils avant le kit kv2.6** : notés à la main avec un autre schéma, ils restent dans le dépôt privé.
+- Les **arguments et les résultats des appels d'outils** : jamais publiés (seulement une empreinte des arguments).
 - Le **kit de jeu** lui-même (protocole, playbook, bible, recettes d'outils) : dépôt privé.

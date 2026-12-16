@@ -40,7 +40,8 @@ SCHEMA.md               # description de chaque champ
 data/<run_id>/
 ├── snapshots.jsonl     # relevés de l'état de la colonie
 ├── events.jsonl        # événements notables (raids, visites, animaux, incidents)
-└── interventions.jsonl # interventions humaines (clics, pauses, décisions)
+├── interventions.jsonl # interventions humaines (clics, pauses, décisions)
+└── tool_calls.jsonl    # appels d'outils du pont (à partir du kit kv2.6)
 ```
 
 Format : **JSON Lines** (une ligne = un enregistrement). Un champ absent vaut `null` : il n'est jamais inventé.
@@ -59,7 +60,7 @@ Format : **JSON Lines** (une ligne = un enregistrement). Un champ absent vaut `n
 - **Données encore minces.** `R03` couvre les premiers jours seulement, et certains relevés sont incomplets (par exemple un relevé de crise sans données de nourriture).
 - **Richesse** (`wealth_*`) : toujours `null` pour l'instant, le pont de pilotage ne sait pas la lire. De toute façon, c'est un indicateur peu probant : elle augmente aussi la difficulté des raids.
 - **Marge d'humeur** (`mood_margin_min`) : toujours `null`, le seuil de rupture de chaque colon n'est pas lisible.
-- **Appels d'outils de l'IA** (réussites, échecs, durées) : non inclus dans ce dépôt.
+- **Appels d'outils de l'IA** : un journal automatique (`tool_calls.jsonl`) existe à partir du kit kv2.6 ; il n'y en a pas encore pour `R03`. Le taux d'échec qu'on en tire est un plancher (voir `SCHEMA.md`), et les blocages de passerelle sont notés à part, dans `events.jsonl` (`incident_pont`).
 - **Version du kit** : si le kit change en cours de run, la version qui guidait chaque jour est dans `knowledge_version` (à partir de kv2.4).
 
 ## Lire les données
@@ -89,9 +90,10 @@ df = duckdb.sql(
 
 ## Tableau de bord
 
-Le tableau de bord (Streamlit + DuckDB) lit directement les fichiers de `data/`. Il propose deux onglets :
+Le tableau de bord (Streamlit + DuckDB) lit directement les fichiers de `data/`. Il propose trois onglets :
 
 - **Une run** : indicateurs clés (dernière valeur connue de chaque mesure), courbes d'humeur et de nourriture avec les événements graves en repères, santé de la colonie, humeur par colon, événements, interventions et relevés bruts.
+- **Outils** (kit kv2.6 et suivants) : appels d'outils du pont, par famille et par outil, durées, activité à chaque export, appels identiques répétés. Les échecs techniques sont un plancher (voir `SCHEMA.md`).
 - **Comparer les runs** : une courbe par run (avec sa version du kit) et un tableau « à jour de jeu égal » (humeur plancher, tampon de nourriture minimum, jours de famine, événements graves, interventions).
 
 Lancer en local :

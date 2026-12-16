@@ -1,7 +1,7 @@
 """Tableau de bord RimVibe : données des runs RimWorld du projet "Vibe joue à RimWorld".
 
 Stack : Streamlit + DuckDB. Les données sont lues directement depuis les
-fichiers JSONL du dépôt (data/<run_id>/{snapshots,events,interventions}.jsonl),
+fichiers JSONL du dépôt (data/<run_id>/{snapshots,events,interventions,tool_calls}.jsonl),
 sans conversion ni base de données à maintenir.
 
 Lancement local :
@@ -102,6 +102,31 @@ def load_interventions() -> pd.DataFrame:
     return df.sort_values(["run_id", "tick"]).reset_index(drop=True)
 
 
+@st.cache_data(ttl=300)
+def load_tool_calls() -> pd.DataFrame:
+    """Journal des appels d'outils (kit kv2.6+). Absent pour les runs plus anciennes."""
+    df = _read_jsonl("tool_calls")
+    if df.empty:
+        return df
+    for c in ("OperationId", "CapabilityId", "args_hash", "session"):
+        if c not in df.columns:
+            df[c] = ""
+    for c in ("Status", "DurationMs", "warnings_count", "export_tick", "game_day", "seq"):
+        df[c] = pd.to_numeric(df[c], errors="coerce") if c in df.columns else np.nan
+    ok = df["Success"] if "Success" in df.columns else pd.Series(True, index=df.index)
+    df["Success"] = ok.map(lambda v: bool(v) if isinstance(v, (bool, np.bool_)) else True)
+    # Le run_id n'est pas dans les lignes : il préfixe `session` (ex. "R03-S2" -> "R03").
+    df["run_id"] = df["session"].astype(str).str.replace(r"-S\d+$", "", regex=True)
+    # Une opération peut être exportée deux fois (1 -> 2) : la dernière ligne fait foi.
+    df = df.sort_values("seq").drop_duplicates(["session", "OperationId"], keep="last")
+    cap = df["CapabilityId"].astype(str)
+    df["famille"] = cap.str.rsplit("/", n=1).str[0].str.replace("rimbridge.", "", regex=False)
+    df["outil"] = cap.str.rsplit("/", n=1).str[-1]
+    df["lecture"] = df["outil"].str.match(r"^(get|list|is|read)[-_]")
+    df["jour_export"] = df["export_tick"] / TICKS_PER_DAY + 1
+    return df.reset_index(drop=True)
+
+
 # --------------------------------------------------------------------------
 # Petits utilitaires d'affichage
 # --------------------------------------------------------------------------
@@ -185,6 +210,12 @@ def view_run(run: str, snaps: pd.DataFrame, events: pd.DataFrame, interv: pd.Dat
     st.header(f"Run {run}", divider="grey")
     st.caption(f"Version(s) du kit : {kv}  ·  {len(s)} relevés  ·  jusqu'au jour "
                f"{fmt(s['jour'].max(), '{:.0f}')}")
+    jours = np.floor(s["jour"].dropna()).astype(int)
+    if not jours.empty:
+        span = jours.max() - jours.min() + 1
+        st.caption(f"Couverture : des relevés pour {jours.nunique()} jour(s) de jeu sur {span} "
+                   f"entre J{jours.min()} et J{jours.max()}. Les jours sans relevé ne sont pas "
+                   "visibles sur les courbes.")
 
     # --- Indicateurs clés : dernière valeur connue de chaque mesure ---------
     dead = last_valid(s, "colonists_dead_cum")
@@ -257,6 +288,114 @@ def view_run(run: str, snaps: pd.DataFrame, events: pd.DataFrame, interv: pd.Dat
 
 
 # --------------------------------------------------------------------------
+# Appels d'outils (kit kv2.6+)
+# --------------------------------------------------------------------------
+def view_tools(run: str, tools: pd.DataFrame, snaps: pd.DataFrame) -> None:
+    st.header(f"Appels d'outils : run {run}", divider="grey")
+    t = tools[tools["run_id"] == run] if not tools.empty else tools
+    if t.empty:
+        st.info("Pas de journal d'appels d'outils pour cette run : il est exporté "
+                "automatiquement à partir du kit kv2.6.")
+        return
+
+    dur = t["DurationMs"].dropna()
+    rep = (t.groupby(["session", "export_tick", "CapabilityId", "args_hash"], dropna=False)
+             .size().rename("n").reset_index())
+    redundant = int((rep["n"] - 1).sum())
+    fails = int((~t["Success"]).sum())
+    stuck = int((t["Status"] == 1).sum())
+
+    k1, k2, k3, k4, k5 = st.columns(5)
+    k1.metric("Appels exportés", f"{len(t)}")
+    k2.metric("Outils distincts", f"{t['CapabilityId'].nunique()}")
+    k3.metric("Durée médiane", fmt(dur.median() if not dur.empty else np.nan, "{:.0f} ms"),
+              f"max {fmt(dur.max() if not dur.empty else np.nan, '{:.0f}')} ms",
+              delta_color="off", delta_arrow="off")
+    k4.metric("Appels identiques répétés", f"{100 * redundant / len(t):.0f} %",
+              f"{redundant} sur {len(t)}", delta_color="off", delta_arrow="off")
+    k5.metric("Échecs techniques", f"{fails}", f"{stuck} bloqué(s) > 120 s",
+              delta_color="off", delta_arrow="off")
+    st.caption("Les échecs techniques sont un **plancher** : un échec fonctionnel revient comme "
+               "réussi dans le journal du pont. Les blocages de passerelle n'y apparaissent pas "
+               "(voir les événements `incident_pont`).")
+
+    # --- Activité par export ---------------------------------------------------
+    s = snaps[snaps["run_id"] == run] if not snaps.empty else snaps
+    rows, prev = [], None
+    for k, tick in enumerate(sorted(t["export_tick"].dropna().unique())):
+        if k == 0:
+            before = s.loc[s["tick"] < tick, "tick"] if not s.empty else pd.Series(dtype=float)
+            start = before.max() if not before.empty else np.nan
+        else:
+            start = prev
+        n = int((t["export_tick"] == tick).sum())
+        days = (tick - start) / TICKS_PER_DAY if pd.notna(start) else np.nan
+        rows.append({"jour": tick / TICKS_PER_DAY + 1, "appels": n, "jours de jeu couverts": days,
+                     "appels par jour de jeu": n / days if pd.notna(days) and days > 0 else np.nan})
+        prev = tick
+    act = pd.DataFrame(rows)
+
+    c1, c2 = st.columns(2)
+    with c1:
+        st.subheader("Appels par famille d'outils")
+        fam = t.groupby("famille").size().rename("appels").reset_index()
+        st.altair_chart(
+            alt.Chart(fam).mark_bar()
+            .encode(x=alt.X("appels:Q", title="Appels"),
+                    y=alt.Y("famille:N", sort="-x", title=None),
+                    tooltip=["famille:N", "appels:Q"])
+            .properties(height=max(120, 28 * len(fam))), width="stretch")
+    with c2:
+        st.subheader("Activité à chaque export")
+        data = act.dropna(subset=["appels par jour de jeu"])
+        if data.empty:
+            st.caption("Intervalle de jeu inconnu : pas de relevé avant le premier export.")
+        else:
+            st.altair_chart(
+                alt.Chart(data).mark_bar()
+                .encode(x=alt.X("jour:Q", title="Jour de jeu (au moment de l'export)",
+                                axis=alt.Axis(tickMinStep=1)),
+                        y=alt.Y("appels par jour de jeu:Q", title="Appels par jour de jeu (échelle compressée)",
+                                scale=alt.Scale(type="symlog")),
+                        tooltip=[alt.Tooltip("jour:Q", format=".1f"), "appels:Q",
+                                 alt.Tooltip("jours de jeu couverts:Q", format=".2f"),
+                                 alt.Tooltip("appels par jour de jeu:Q", format=".0f")])
+                .properties(height=max(120, 28 * len(fam))), width="stretch")
+        st.caption("Chaque barre regroupe les appels faits depuis l'export précédent, "
+                   "ramenés à une durée d'un jour de jeu.")
+
+    # --- Détail par outil ---------------------------------------------------------
+    st.subheader("Détail par outil")
+    per = (t.groupby(["famille", "outil"])
+             .agg(appels=("OperationId", "size"),
+                  durée_médiane_ms=("DurationMs", "median"),
+                  durée_max_ms=("DurationMs", "max"),
+                  échecs=("Success", lambda v: int((~v).sum())))
+             .reset_index())
+    extra = rep.assign(outil=rep["CapabilityId"].astype(str).str.rsplit("/", n=1).str[-1])
+    extra = (extra.assign(rép=extra["n"] - 1).groupby("outil")["rép"].sum().rename("répétés"))
+    per = per.merge(extra, on="outil", how="left").fillna({"répétés": 0})
+    per = per.sort_values("appels", ascending=False)
+    st.dataframe(per.round(0), width="stretch", hide_index=True)
+
+    st.subheader("Appels identiques les plus répétés")
+    top = rep[rep["n"] > 1].copy()
+    if top.empty:
+        st.caption("Aucun appel répété à l'identique.")
+    else:
+        top["outil"] = top["CapabilityId"].astype(str).str.rsplit("/", n=1).str[-1]
+        top["type"] = np.where(top["outil"].str.match(r"^(get|list|is|read)[-_]"),
+                               "lecture", "action")
+        top = (top.groupby(["outil", "args_hash", "type"])["n"].sum().reset_index()
+                  .sort_values("n", ascending=False).head(10)
+                  .rename(columns={"n": "occurrences", "args_hash": "empreinte des arguments"}))
+        st.dataframe(top, width="stretch", hide_index=True)
+        st.caption("Une lecture répétée est souvent une surveillance normale ; une **action** "
+                   "répétée à l'identique peut signaler une retentative. « Lecture » = nom de "
+                   "l'outil commençant par get, list, is ou read.")
+
+
+# --------------------------------------------------------------------------
 # Comparaison entre runs
 # --------------------------------------------------------------------------
 def view_compare(snaps: pd.DataFrame, events: pd.DataFrame, interv: pd.DataFrame) -> None:
@@ -321,6 +460,7 @@ def main() -> None:
                  "ou ne contient pas de `snapshots.jsonl`.")
         return
     events, interv = load_events(), load_interventions()
+    tools = load_tool_calls()
 
     runs = sorted(snaps["run_id"].unique())
     run = st.sidebar.selectbox("Run", runs, index=len(runs) - 1)
@@ -333,9 +473,11 @@ def main() -> None:
         "- Champs absents = `null` (jamais inventés)"
     )
 
-    tab_run, tab_cmp = st.tabs(["Une run", "Comparer les runs"])
+    tab_run, tab_tools, tab_cmp = st.tabs(["Une run", "Outils", "Comparer les runs"])
     with tab_run:
         view_run(run, snaps, events, interv)
+    with tab_tools:
+        view_tools(run, tools, snaps)
     with tab_cmp:
         view_compare(snaps, events, interv)
 
