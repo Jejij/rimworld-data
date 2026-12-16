@@ -58,7 +58,7 @@ Format : **JSON Lines** (une ligne = un enregistrement). Un champ absent vaut `n
 
 - **Une seule run par version du kit.** Un écart entre deux runs est un signal, pas une preuve : les événements aléatoires (raids, maladies, météo) et les colons ne sont pas fixés par la graine.
 - **Données encore minces.** `R03` couvre les premiers jours seulement, et certains relevés sont incomplets (par exemple un relevé de crise sans données de nourriture).
-- **Richesse** (`wealth_*`) : toujours `null` pour l'instant, le pont de pilotage ne sait pas la lire. De toute façon, c'est un indicateur peu probant : elle augmente aussi la difficulté des raids.
+- **Richesse** (`wealth_*`) : renseignée seulement dans les relevés complets à partir du jour 8 de `R03` (kit kv2.6) ; `null` avant, car elle n'était pas lisible. C'est de toute façon un indicateur peu probant : elle augmente aussi la difficulté des raids.
 - **Marge d'humeur** (`mood_margin_min`) : toujours `null`, le seuil de rupture de chaque colon n'est pas lisible.
 - **Appels d'outils de l'IA** : un journal automatique (`tool_calls.jsonl`) existe à partir du kit kv2.6 ; il n'y en a pas encore pour `R03`. Le taux d'échec qu'on en tire est un plancher (voir `SCHEMA.md`), et les blocages de passerelle sont notés à part, dans `events.jsonl` (`incident_pont`).
 - **Version du kit** : si le kit change en cours de run, la version qui guidait chaque jour est dans `knowledge_version` (à partir de kv2.4).

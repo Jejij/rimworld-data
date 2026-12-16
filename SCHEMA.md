@@ -103,10 +103,10 @@ Un enregistrement par relevé. À partir de kv2.4 : un relevé **minimal** par j
 | Champ | Type | Niveau | Description | Statut |
 |---|---|---|---|---|
 | `alerts_count` | entier | minimal | Alertes actives à l'écran. | Renseigné |
-| `wealth_total` | nombre | complet | Richesse totale de la colonie. | Vide |
-| `wealth_items`, `wealth_buildings`, `wealth_pawns` | nombre | complet | Part de la richesse en objets, bâtiments et colons. | Vide |
+| `wealth_total` | nombre | complet | Richesse totale de la colonie. Renseignée dans les relevés complets à partir du jour 8 de `R03` (kit kv2.6) ; `null` avant. | Partiel |
+| `wealth_items`, `wealth_buildings`, `wealth_pawns` | nombre | complet | Part de la richesse en objets, bâtiments et colons. Même disponibilité que `wealth_total`. | Partiel |
 
-La richesse est un indicateur conservé par l'auteur, mais peu probant : elle augmente aussi la difficulté des raids. Elle n'est pas relevée tant que le pont ne sait pas la lire.
+La richesse est un indicateur conservé par l'auteur, mais peu probant : elle augmente aussi la difficulté des raids. Elle n'est lisible que depuis le kit kv2.6 (outil de résumé de la carte) : les relevés plus anciens ont `null`, jamais une valeur estimée.
 
 ### `colonists` : détail par colon
 
