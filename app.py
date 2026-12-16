@@ -124,6 +124,9 @@ def load_tool_calls() -> pd.DataFrame:
     df["outil"] = cap.str.rsplit("/", n=1).str[-1]
     df["lecture"] = df["outil"].str.match(r"^(get|list|is|read)[-_]")
     df["jour_export"] = df["export_tick"] / TICKS_PER_DAY + 1
+    if "buffer_full" not in df.columns:
+        df["buffer_full"] = False
+    df["buffer_full"] = df["buffer_full"].map(lambda v: bool(v) if isinstance(v, (bool, np.bool_)) else False)
     return df.reset_index(drop=True)
 
 
@@ -231,6 +234,11 @@ def view_run(run: str, snaps: pd.DataFrame, events: pd.DataFrame, interv: pd.Dat
               f"min {fmt(last_valid(s, 'mood_min'), '{:.0f}')} %",
               delta_color="off", delta_arrow="off")
     k5.metric("Tampon nourriture", fmt(last_valid(s, "food_days_buffer"), "{:.1f} j"))
+    if "mood_mean" in s.columns and s["mood_mean"].notna().any():
+        jour_humeur = s.loc[s["mood_mean"].notna(), "jour"].iloc[-1]
+        if jour_humeur < s["jour"].max() - 1:
+            st.caption(f"L'humeur affichée date du jour {jour_humeur:.0f} : les relevés suivants "
+                       "ne la contiennent pas.")
     st.caption("Chaque indicateur affiche sa dernière valeur connue : un relevé de crise "
                "incomplet ne masque plus les valeurs des relevés précédents.")
 
@@ -315,6 +323,11 @@ def view_tools(run: str, tools: pd.DataFrame, snaps: pd.DataFrame) -> None:
               f"{redundant} sur {len(t)}", delta_color="off", delta_arrow="off")
     k5.metric("Échecs techniques", f"{fails}", f"{stuck} bloqué(s) > 120 s",
               delta_color="off", delta_arrow="off")
+    pleins = sorted(np.floor(t.loc[t["buffer_full"], "jour_export"].dropna().astype(float)).astype(int).unique())
+    if pleins:
+        st.warning("Le journal du pont était **plein** (1 000 opérations) à l'export du jour "
+                   + ", ".join(f"J{j}" for j in pleins)
+                   + " : des appels plus anciens ont pu être perdus, les totaux sont des minimums.")
     st.caption("Les échecs techniques sont un **plancher** : un échec fonctionnel revient comme "
                "réussi dans le journal du pont. Les blocages de passerelle n'y apparaissent pas "
                "(voir les événements `incident_pont`).")
