@@ -31,8 +31,7 @@ Un enregistrement par relevé. À partir de kv2.4 : un relevé **minimal** par j
 
 | Champ | Type | Niveau | Description | Statut |
 |---|---|---|---|---|
-| `run_
-id` | texte | minimal | Identifiant de la run (`R03`). | Renseigné |
+| `run_id` | texte | minimal | Identifiant de la run (`R03`). | Renseigné |
 | `knowledge_version` | texte | minimal | Version du kit qui guidait l'IA à ce moment (`kv2.4`). | kv2.4+ |
 | `snap_level` | texte | minimal | `minimal` ou `complet`. | kv2.4+ |
 | `snap_reason` | texte | minimal | Raison du relevé : `debut`, `jour`, `crise` ou `fin`. | Renseigné |
@@ -65,8 +64,7 @@ id` | texte | minimal | Identifiant de la run (`R03`). | Renseigné |
 
 ### Humeur
 
-| Champ | Type | Niveau | Descripti
-on | Statut |
+| Champ | Type | Niveau | Description | Statut |
 |---|---|---|---|---|
 | `mood_min` | entier | minimal | Humeur du colon le plus bas, en %. | Renseigné |
 | `mood_mean` | entier | complet | Humeur moyenne des colons, en %. | Renseigné |
@@ -92,8 +90,7 @@ on | Statut |
 | `walls_count` | entier | complet | Murs construits. | Renseigné |
 | `turrets_count` | entier | complet | Tourelles construites. | Renseigné |
 
-### Rec
-herche
+### Recherche
 
 | Champ | Type | Niveau | Description | Statut |
 |---|---|---|---|---|
@@ -125,8 +122,7 @@ Liste d'objets, un par colon, présents dans les relevés complets. Dans un rele
 | `break_threshold_minor` | nombre | Seuil d'humeur de rupture mineure, en %. | Vide |
 | `mental_state` | texte | État mental (`""` = normal). | Partiel |
 | `current_job` | texte | Activité en cours, texte libre. | Renseigné |
-| `
-drafted` | booléen | Colon enrôlé pour un combat. | Renseigné |
+| `drafted` | booléen | Colon enrôlé pour un combat. | Renseigné |
 | `weapon` | texte | Arme équipée, texte libre. | Partiel |
 | `health` | texte | État de santé en texte libre (blessures, à terre…). Rempli quand `health_pct` ne l'est pas. | Partiel |
 
@@ -148,11 +144,9 @@ Un enregistrement par événement (lettre du jeu ou fait marquant).
 | `resolved_tick` | entier | Moment de la résolution. Égal à `tick` si l'événement est instantané. | Renseigné |
 | `notes` | texte | Description libre. | Renseigné |
 
-Valeurs de `event_type` prévues : `raid`, `manhunter` (animal enragé), `infestation`, `blight` (mildiou), `kidnapping` (enlèvement), `mental_break` (crise mentale), `death`, `downed` (colon à terre), `disease`, `weather`, `quest`, `trade`, `gift`, `autre`, `incident_pont` (blocage ou erreur au niveau du pont de pilotage, noté ici et non dans les interventions). Autres valeurs vues dans `R03` : `season`, `animal`, `trap`. À partir du kit kv2.8, une famine durable (food_days_buffer sous 1 jour sur 5 relevés consécutifs) est notée par un événement event_type = autre avec title = famine installée.
+Valeurs de `event_type` prévues : `raid`, `manhunter` (animal enragé), `infestation`, `blight` (mildiou), `kidnapping` (enlèvement), `mental_break` (crise mentale), `death`, `downed` (colon à terre), `disease`, `weather`, `quest`, `trade`, `gift`, `autre`, `incident_pont` (blocage ou erreur au niveau du pont de pilotage, noté ici et non dans les interventions). Autres valeurs vues dans `R03` : `season`, `animal`, `trap`. À partir du kit kv2.8, une famine durable (`food_days_buffer` sous 1 jour sur 5 relevés consécutifs) est notée par un événement `event_type = autre` avec `title = famine installée`.
 
-Événements reconstitués après coup. Pour R03, neuf événements manquants (crise de colère, enlèvement, alerte d'hypothermie, morts, crise psychotique, animal enragé) ont été ajoutés après la fin de la run. Leur champ notes commence par « reconstitué après coup ». Leur tick et leur game_day sont ceux du premier relevé qui constate le changement, pas ceux de l'événement réel : la date indiquée peut donc être postérieure d'un à deux jours à la date réelle (par exemple une mort notée J55 alors qu'elle a eu lieu au J54). Pour dater un événement avec précision, on peut exclure ces lignes avec notes NOT LIKE 'reconstitué après coup'%'.
-
-Si le tableau de bord filtre un jour les événements par notes, ce filtre servira à les repérer. Il n'y a rien d'autre à modifier : app.py lit déjà ces champs.
+**Événements reconstitués après coup.** Pour `R03`, neuf événements manquants (crise de colère, enlèvement, alerte d'hypothermie, morts, crise psychotique, animal enragé) ont été ajoutés après la fin de la run. Leur champ `notes` commence par « reconstitué après coup ». Leur `tick` et leur `game_day` sont ceux du **premier relevé qui constate le changement**, pas ceux de l'événement réel : la date indiquée peut donc être postérieure d'un à deux jours à la date réelle (par exemple une mort notée J55 alors qu'elle a eu lieu au J54). Pour dater un événement avec précision, on peut exclure ces lignes avec `notes NOT LIKE 'reconstitué après coup%'`.
 
 Valeurs de `outcome` : `resolu`, `pertes`, `en_cours`, `ignore`.
 
@@ -160,8 +154,7 @@ Valeurs de `outcome` : `resolu`, `pertes`, `en_cours`, `ignore`.
 
 Un enregistrement chaque fois que l'auteur intervient dans la partie. Elles servent à mesurer l'autonomie de l'IA : n'y noter que ce que fait un humain. Une erreur d'outil que l'IA résout seule va dans `events.jsonl`.
 
-| Cham
-p | Type | Description | Statut |
+| Champ | Type | Description | Statut |
 |---|---|---|---|
 | `run_id` | texte | Identifiant de la run. | Renseigné |
 | `tick` | entier | Moment de l'intervention, en ticks. | Renseigné |
@@ -184,8 +177,7 @@ Journal des opérations exécutées par le pont de pilotage : une ligne par appe
 | `Status` | entier | 1 = en cours, 2 = terminée. | kv2.6+ |
 | `Success` | booléen | Réussite technique de l'opération (voir « Pièges »). | kv2.6+ |
 | `StartedAtUtc` | texte | Début de l'opération, ISO 8601 en UTC. | kv2.6+ |
-| `DurationMs` | entier | Durée en
- millisecondes (`null` si l'opération est encore en cours). | kv2.6+ |
+| `DurationMs` | entier | Durée en millisecondes (`null` si l'opération est encore en cours). | kv2.6+ |
 | `args_hash` | texte | Empreinte courte (8 caractères hexadécimaux) des arguments de l'appel. Les arguments eux-mêmes ne sont jamais publiés. Deux appels aux arguments identiques ont la même empreinte. | kv2.6+ |
 | `warnings_count` | entier | Nombre d'avertissements renvoyés par l'opération (leur texte n'est pas publié). | kv2.6+ |
 | `export_tick` | entier | Tick de jeu au moment de l'export. | kv2.6+ |
@@ -203,8 +195,7 @@ Pièges :
 - **`Success` est un minimum.** Un échec fonctionnel (par exemple une capacité indisponible) revient comme opération terminée avec `Success = true` : l'erreur est dans un contenu qui n'est pas exporté. Un taux d'échec calculé sur ce champ est donc un **plancher**.
 - **Les blocages au niveau de la passerelle** (appel perdu entre l'IA et le jeu) n'atteignent jamais le mod et n'apparaissent pas ici. Ils sont notés dans `events.jsonl` avec `event_type = incident_pont`.
 - **Un seul rattachement au temps de jeu** : le jour du relevé, pas le tick de chaque appel. Pour l'ordre fin, utiliser `StartedAtUtc`.
-- **Le journal du mod g
-arde 1 000 opérations en mémoire.** Si `buffer_full` est vrai, le fichier peut avoir des trous.
+- **Le journal du mod garde 1 000 opérations en mémoire.** Si `buffer_full` est vrai, le fichier peut avoir des trous.
 
 Exemples de lectures utiles : taux d'opérations avec `Success = false` par outil et par `game_day` ; appels de `DurationMs` très élevée ou encore en cours (`Status` 1) ; appels répétés avec le même `args_hash` peu après un échec (retentatives) ; nombre d'appels par jour de jeu.
 
