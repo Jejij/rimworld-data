@@ -6,5 +6,4 @@
 {"run_id":"R03","tick":396498,"type":"reconnexion_pont","description":"John a réactivé le pont et relancé le jeu ; Vibe a chargé R3-J7-Fin via le pont (load_game_ready)","bloquant":false,"duree_s":300}
 {"run_id":"R03","tick":475679,"type":"decision","description":"John a arrêté la session et mis le jeu en pause ; clôture protocolaire (sauvegarde R3-J8-Fin, relevés, exports, push)","bloquant":false,"duree_s":60}
 {"run_id":"R03","tick":475680,"type":"reconnexion_pont","description":"Début session test kv2.6 : relance du jeu, reconnexion du pont (GABP), chargement R3-J8-Fin via load_game_ready","bloquant":false,"duree_s":180}
-{"run_id":"R03","tick":478091,"type":"incident_pont","description":"Blocage attention attn_32 (appel get_pawn_details sans pawnId) ; acquitté via games_ack_attention. Durée approximative.","bloquant":true,"duree_s":120}
 {"run_id":"R03","tick":478213,"type":"decision","description":"John lance la session test kv2.6 : au moins 3 jours ingame de données tool_calls avant fin de partie (objectif atteint : J8-J13)","bloquant":false,"duree_s":0}
