@@ -75,8 +75,8 @@ Un enregistrement par relevé. À partir de kv2.4 : un relevé **minimal** par j
 | Champ | Type | Niveau | Description | Statut |
 |---|---|---|---|---|
 | `food_raw_nutrition` | nombre | complet | Nutrition des aliments bruts en stock (viande, légumes). | Partiel |
-| `food_meals_count` | entier | complet | Nombre d'aliments prêts à manger en stock. D'après les valeurs de `R03`, il compte aussi bien des rations de survie (0,5 de nutrition) que des repas cuisinés (0,9) : ce n'est pas un nombre de repas cuisinés seulement. | Partiel |
-| `food_nutrition_total` | nombre | minimal | Nutrition totale en stock : somme de la nutrition réelle de chaque aliment. | Partiel |
+| `food_meals_count` | entier | complet | Nombre de repas prêts à manger en stock : rations de survie (0,5 de nutrition) **plus** plats simples cuisinés (0,9). Compté en additionnant les tailles de piles dans les zones de stockage et sur les cases du feu de camp. La viande brute n'y entre pas (voir `food_raw_nutrition`). Limites : un repas porté par un colon n'est pas compté, et une zone non scannée fait sous-compter. Méthode vérifiée à partir du jour 6 ; avant, elle n'est pas documentée. | Partiel |
+| `food_nutrition_total` | nombre | minimal | Nutrition totale en stock : rations × 0,5 + plats simples × 0,9 + nutrition des aliments bruts (`food_raw_nutrition`). | Partiel |
 | `food_days_buffer` | nombre | minimal | Autonomie en jours = `food_nutrition_total` / (1,6 × `colonists_count`). 1,6 est la consommation d'un colon par jour. | Partiel |
 | `hungry_count` | entier | minimal | Colons qui ont faim. | Renseigné |
 
