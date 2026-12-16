@@ -1,1 +1,5 @@
-<INT>
+{"run_id":"R03","tick":185952,"type":"decision","description":"John a mis le jeu en pause manuellement pour signaler la fenetre de la visiteuse restee ouverte (fermee ensuite par Vibe)","bloquant":true,"duree_s":600}
+{"run_id":"R03","tick":246017,"type":"clic_ui","description":"Chargement manuel de la sauvegarde R3-J5-Fin depuis le menu principal par John (le pont ne peut pas cliquer le menu d'accueil)","bloquant":true,"duree_s":30}
+{"run_id":"R03","tick":311000,"type":"clic_ui","description":"Mise en pause manuelle par John + verification visuelle (jeu OK, pas de fenetre bloquante, logs pont normaux) pendant le blocage de la passerelle sur play_until_letter","bloquant":true,"duree_s":900}
+{"run_id":"R03","tick":393386,"type":"lecture_ecran","description":"John lit l'ecran en fin de session : riz zone droite a ~75% (recolte ~J8-9), 2 notifications de denrées (nourriture/medicaments) se degradant a l'exterieur. Richesse non lue cette session (wealth_total laisse a null).","bloquant":false,"duree_s":60}
+{"run_id":"R03","tick":393386,"type":"clic_ui","description":"Mise en pause manuelle par John pour clore la session (apres sauvegarde R3-J7-Fin)","bloquant":false,"duree_s":30}
