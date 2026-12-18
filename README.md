@@ -90,10 +90,11 @@ df = duckdb.sql(
 
 ## Tableau de bord
 
-Le tableau de bord (Streamlit + DuckDB) lit directement les fichiers de `data/`. Il propose trois onglets :
+Le tableau de bord (Streamlit + DuckDB) lit directement les fichiers de `data/`. Il propose quatre onglets :
 
 - **Une run** : indicateurs clés (dernière valeur connue de chaque mesure), courbes d'humeur et de nourriture avec les événements graves en repères, santé de la colonie, humeur par colon, événements, interventions et relevés bruts.
 - **Outils** (kit kv2.6 et suivants) : appels d'outils du pont, par famille et par outil, durées, activité à chaque export, appels identiques répétés. Les échecs techniques sont un plancher (voir `SCHEMA.md`).
+- **Conformité** : pour chaque run, les règles du kit ont-elles été suivies ? Un relevé par jour, champs obligatoires renseignés, événements au bon format, salves de temps et export du journal. Un tableau compare toutes les runs. « — » veut dire que la règle n'existait pas encore dans la version du kit utilisée.
 - **Comparer les runs** : une courbe par run (avec sa version du kit) et un tableau « à jour de jeu égal » (humeur plancher, tampon de nourriture minimum, jours de famine, événements graves, interventions).
 
 Lancer en local :

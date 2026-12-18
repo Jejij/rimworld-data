@@ -463,6 +463,207 @@ def view_compare(snaps: pd.DataFrame, events: pd.DataFrame, interv: pd.DataFrame
 
 
 # --------------------------------------------------------------------------
+# --------------------------------------------------------------------------
+# Onglet « Conformité » : les règles du kit ont-elles été suivies ?
+# --------------------------------------------------------------------------
+REQUIRED_MIN = [
+    "run_id", "knowledge_version", "snap_level", "snap_reason", "tick", "game_day",
+    "colonists_count", "colonists_dead_cum", "mood_min", "mood_margin_min",
+    "food_nutrition_total", "food_days_buffer", "hungry_count", "alerts_count",
+]
+REQUIRED_FULL = [
+    "hour", "season", "temp_c", "wealth_total", "colonists_downed", "mood_mean",
+    "food_meals_count", "idle_count", "crop_cells", "walls_count", "research_project",
+    "colonists",
+]
+REQUIRED_EVENT = ["run_id", "tick", "game_day", "event_type", "severity", "title", "outcome"]
+SALVE_MAX_MS = 20_000          # plafond fixe du kit (kv2.8)
+SALVE_TOLERANCE_MS = 1_000     # marge de mesure : 20 112 ms n'est pas une infraction
+GAP_MAX_TICKS = 90_000         # plus d'un jour et demi entre deux relevés
+
+
+def _col(df: pd.DataFrame, name: str) -> pd.Series:
+    """Colonne `name`, ou une série vide de valeurs manquantes si elle n'existe pas."""
+    if df is None or df.empty or name not in df.columns:
+        return pd.Series(dtype="object") if df is None or df.empty else pd.Series(np.nan, index=df.index, dtype="object")
+    return df[name]
+
+
+def _filled(series: pd.Series) -> pd.Series:
+    """Vrai quand la valeur est renseignée (ni null, ni vide, ni liste vide)."""
+    def ok(v) -> bool:
+        if v is None:
+            return False
+        if isinstance(v, (str, list, tuple, dict, np.ndarray)):
+            return len(v) > 0
+        try:
+            return not bool(pd.isna(v))
+        except (TypeError, ValueError):
+            return True
+    return series.map(ok)
+
+
+def _version_tuple(text: str) -> tuple:
+    import re
+    m = re.match(r"kv(\d+)\.(\d+)(?:\.(\d+))?", str(text))
+    return tuple(int(x) for x in m.groups() if x is not None) if m else (0,)
+
+
+def _status(ratio: float, ok: float = 0.95, warn: float = 0.7) -> str:
+    return "✅" if ratio >= ok else ("⚠️" if ratio >= warn else "❌")
+
+
+def compute_conformity(run: str, snaps: pd.DataFrame, events: pd.DataFrame,
+                       tools: pd.DataFrame) -> list[dict]:
+    """Une ligne par règle du kit : ce qu'on mesure, le résultat, un statut."""
+    s = snaps[snaps["run_id"] == run].sort_values("tick").copy()
+    ev = events[events["run_id"] == run] if not events.empty and "run_id" in events.columns else events
+    tl = tools[tools["run_id"] == run] if not tools.empty else tools
+    if s.empty:
+        return []
+    run_version = max((_version_tuple(v) for v in s["knowledge_version"]), default=(0,))
+    level = _col(s, "snap_level").copy()
+    if "kind" in s.columns:
+        level = level.where(_filled(level), s["kind"])
+    is_full = level.astype(str).isin(["complet"])
+    rows: list[dict] = []
+
+    def add(rule: str, since: str, measure: str, result: str, status: str) -> None:
+        applicable = run_version >= _version_tuple(since)
+        rows.append({"Règle": rule, "Depuis": since, "Mesure": measure, "Résultat": result,
+                     "Statut": status if applicable else "—"})
+
+    # 1. Un relevé par jour de jeu
+    days = pd.to_numeric(s["game_day"], errors="coerce").dropna().astype(int)
+    if len(days):
+        expected = int(days.max() - days.min() + 1)
+        present = int(days.nunique())
+        add("Un relevé pour chaque jour de jeu", "kv2.4", "jours avec relevé / jours écoulés",
+            f"{present} / {expected}", _status(present / expected, 1.0, 0.9))
+    # 2. Écart entre deux relevés
+    gaps = s["tick"].diff().dropna()
+    if len(gaps):
+        too_long = int((gaps > GAP_MAX_TICKS).sum())
+        add("Pas plus d'un jour et demi entre deux relevés", "kv2.7",
+            "paires de relevés espacées de plus de 90 000 ticks",
+            f"{too_long} sur {len(gaps)} (écart max {gaps.max() / TICKS_PER_DAY:.1f} j)",
+            "✅" if too_long == 0 else ("⚠️" if too_long <= 2 else "❌"))
+    # 3. Champs obligatoires du relevé
+    fills = pd.DataFrame({c: _filled(_col(s, c)) for c in REQUIRED_MIN})
+    row_ok = fills.all(axis=1)
+    add("Relevés : tous les champs obligatoires renseignés", "kv2.4",
+        "relevés dont les 14 champs du Protocole §3.1 sont renseignés",
+        f"{int(row_ok.sum())} sur {len(s)}", _status(row_ok.mean()))
+    missing = fills.mean().sort_values()
+    worst = [f"{c} ({v:.0%})" for c, v in missing.items() if v < 0.5][:4]
+    if worst:
+        rows.append({"Règle": "   └ champs les moins renseignés", "Depuis": "", "Mesure": "",
+                     "Résultat": ", ".join(worst), "Statut": ""})
+    # 4. Relevés complets
+    full = s[is_full.values] if len(is_full) == len(s) else s.iloc[0:0]
+    if len(full):
+        ff = pd.DataFrame({c: _filled(_col(full, c)) for c in REQUIRED_FULL}).mean(axis=1)
+        add("Relevés complets : champs clés renseignés", "kv2.4",
+            "part moyenne des 12 champs clés renseignés", f"{ff.mean():.0%} sur {len(full)} relevés",
+            _status(ff.mean(), 0.9, 0.6))
+        walls = _filled(_col(full, "walls_count")).mean()
+        add("`walls_count` renseigné dans chaque relevé complet", "kv2.8",
+            "relevés complets avec `walls_count`", f"{walls:.0%}", _status(walls, 1.0, 0.5))
+    # 5. Événements
+    if ev is not None and not ev.empty:
+        evf = pd.DataFrame({c: _filled(_col(ev, c)) for c in REQUIRED_EVENT}).all(axis=1)
+        add("Événements au format du Protocole §3.2", "kv2.4",
+            "événements avec `event_type`, `severity`, `title`, `outcome`…",
+            f"{int(evf.sum())} sur {len(ev)}", _status(evf.mean()))
+    else:
+        add("Événements au format du Protocole §3.2", "kv2.4", "événements trouvés", "aucun", "❌")
+    # 6. Événement pour chaque mort / enlèvement
+    cc = pd.to_numeric(_col(s, "colonists_count"), errors="coerce")
+    dc = pd.to_numeric(_col(s, "colonists_dead_cum"), errors="coerce")
+    if cc.notna().sum() >= 2:
+        changes = int(((cc.diff() < 0) | (dc.diff() > 0)).sum())
+        et = _col(ev, "event_type").astype(str) if ev is not None and not ev.empty else pd.Series(dtype=str)
+        n_ev = int(et.isin(["death", "kidnapping"]).sum())
+        add("Un événement par mort ou enlèvement", "kv2.8",
+            "changements de colons constatés / événements `death` ou `kidnapping`",
+            f"{changes} changement(s) / {n_ev} événement(s)",
+            "✅" if n_ev >= changes else "❌")
+    else:
+        add("Un événement par mort ou enlèvement", "kv2.8", "changements de colons constatés",
+            "non mesurable (`colonists_count` absent)", "❌")
+    # 7. Famine installée
+    fb = pd.to_numeric(_col(s, "food_days_buffer"), errors="coerce")
+    if fb.notna().sum() >= 5:
+        streak = (fb < 1).astype(int).groupby((fb >= 1).cumsum()).cumsum().max()
+        titles = _col(ev, "title").astype(str) if ev is not None and not ev.empty else pd.Series(dtype=str)
+        declared = bool(titles.str.contains("famine install", case=False).any())
+        if streak >= 5:
+            add("« Famine installée » déclarée", "kv2.8", f"série max sous 1 jour : {int(streak)} relevés",
+                "déclarée" if declared else "non déclarée", "✅" if declared else "❌")
+        else:
+            add("« Famine installée » déclarée", "kv2.8", f"série max sous 1 jour : {int(streak)} relevés",
+                "non requise", "✅")
+    # 8. Salves de temps
+    if tl is not None and not tl.empty:
+        pf = tl[tl["outil"] == "play-for"]
+        if len(pf):
+            over = int((pf["DurationMs"] > SALVE_MAX_MS + SALVE_TOLERANCE_MS).sum())
+            add("Salves `play_for` de 20 000 ms au plus", "kv2.8",
+                "salves dépassant 21 000 ms (marge de mesure 1 s)",
+                f"{over} sur {len(pf)} (max {pf['DurationMs'].max():,.0f} ms)".replace(",", " "),
+                "✅" if over == 0 else ("⚠️" if over <= 3 else "❌"))
+        # 9. Export avant saturation
+        exports = tl.drop_duplicates(["session", "export_tick"])
+        full_n = int(exports["buffer_full"].sum())
+        add("Journal exporté avant saturation du tampon", "kv2.8",
+            "exports avec `buffer_full` vrai", f"{full_n} sur {len(exports)} exports",
+            "✅" if full_n == 0 else ("⚠️" if full_n == 1 else "❌"))
+    else:
+        add("Journal des appels d'outils exporté", "kv2.6", "lignes dans `tool_calls.jsonl`", "aucune", "❌")
+    return rows
+
+
+def view_conformity(run: str, snaps: pd.DataFrame, events: pd.DataFrame, tools: pd.DataFrame) -> None:
+    st.subheader(f"Conformité au protocole : {run}")
+    st.caption("Chaque ligne vérifie une règle du kit sur les données de la run. « — » : la règle "
+               "n'existait pas encore dans la version du kit utilisée. « Renseigné » veut dire "
+               "ni vide ni `null` : un `null` assumé compte donc comme un champ manquant.")
+    rows = compute_conformity(run, snaps, events, tools)
+    if not rows:
+        st.info("Aucun relevé pour cette run.")
+        return
+    table = pd.DataFrame(rows)
+    stat = table["Statut"]
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Règles respectées", int((stat == "✅").sum()))
+    c2.metric("Partiellement", int((stat == "⚠️").sum()))
+    c3.metric("Non respectées", int((stat == "❌").sum()))
+    st.dataframe(table, hide_index=True, use_container_width=True)
+
+    s = snaps[snaps["run_id"] == run].sort_values("tick")
+    gaps = s.assign(ecart_jours=s["tick"].diff() / TICKS_PER_DAY).dropna(subset=["ecart_jours"])
+    if len(gaps):
+        st.markdown("**Temps écoulé entre deux relevés (jours de jeu)**")
+        base = alt.Chart(gaps).mark_bar().encode(
+            x=alt.X("game_day:Q", title="Jour de jeu du relevé"),
+            y=alt.Y("ecart_jours:Q", title="Jours depuis le relevé précédent"),
+            tooltip=["game_day", alt.Tooltip("ecart_jours:Q", format=".2f")])
+        limit = alt.Chart(pd.DataFrame({"y": [GAP_MAX_TICKS / TICKS_PER_DAY]})).mark_rule(
+            color="red", strokeDash=[4, 4]).encode(y="y:Q")
+        st.altair_chart(base + limit, use_container_width=True)
+
+    st.markdown("**Toutes les runs**")
+    matrix: dict[str, dict] = {}
+    for r in sorted(snaps["run_id"].unique()):
+        for row in compute_conformity(r, snaps, events, tools):
+            if row["Règle"].startswith("   └"):
+                continue
+            matrix.setdefault(row["Règle"], {})[r] = row["Statut"]
+    if matrix:
+        st.dataframe(pd.DataFrame(matrix).T.fillna("n/a"), use_container_width=True)
+
+
+
 def main() -> None:
     st.title(TITLE)
     st.caption(SUBTITLE)
@@ -486,11 +687,13 @@ def main() -> None:
         "- Champs absents = `null` (jamais inventés)"
     )
 
-    tab_run, tab_tools, tab_cmp = st.tabs(["Une run", "Outils", "Comparer les runs"])
+    tab_run, tab_tools, tab_conf, tab_cmp = st.tabs(["Une run", "Outils", "Conformité", "Comparer les runs"])
     with tab_run:
         view_run(run, snaps, events, interv)
     with tab_tools:
         view_tools(run, tools, snaps)
+    with tab_conf:
+        view_conformity(run, snaps, events, tools)
     with tab_cmp:
         view_compare(snaps, events, interv)
 
