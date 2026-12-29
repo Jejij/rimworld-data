@@ -201,6 +201,22 @@ Pièges :
 
 Exemples de lectures utiles : taux d'opérations avec `Success = false` par outil et par `game_day` ; appels de `DurationMs` très élevée ou encore en cours (`Status` 1) ; appels répétés avec le même `args_hash` peu après un échec (retentatives) ; nombre d'appels par jour de jeu.
 
+## `ancres.jsonl` : lieux nommés (à partir de kv2.9.3)
+
+Fichier d'**état** (pas un journal) : une ligne par lieu nommé de la colonie, réécrite en entier à chaque mise à jour. Le modèle désigne ainsi un lieu par un nom stable plutôt que par des coordonnées recopiées de mémoire. Absent des runs antérieures.
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `run_id` | texte | oui | Identifiant de la run |
+| `tick` | entier | oui | Tick de la dernière vérification réussie |
+| `nom` | texte | oui | Nom stable (`hall`, `stock-int`, `champ-riz:1`) |
+| `type` | texte | oui | `case`, `rectangle`, `batiment` ou `zone` |
+| `cells` | liste | oui | Paires `[x, z]` ; pour un `rectangle`, les deux coins opposés |
+| `zoneId` | nombre ou texte | non | Identifiant de la zone, pour `type = zone` |
+| `defName` | texte | non | Type de bâtiment attendu, pour `type = batiment` |
+| `notes` | texte | non | Commentaire libre |
+| `ts` | texte | non | Heure locale Europe/Paris avec décalage réel |
+
 ## Ce qui n'est pas dans ce dépôt
 
 - Les **appels d'outils avant le kit kv2.6** : notés à la main avec un autre schéma, ils restent dans le dépôt privé.
